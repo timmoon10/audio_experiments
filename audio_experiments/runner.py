@@ -58,7 +58,9 @@ class Runner:
 
         # Record audio
         if name in ("record", "capture"):
-            self.audio_data = self.record_audio()
+            audio = self.record_audio()
+            if audio is not None:
+                self.audio_data = audio
             return
 
         # Play audio
@@ -75,53 +77,55 @@ class Runner:
     def record_audio(
         self,
         frame_interval: float = 2,
-    ) -> np.ndarray:
-        samples_per_frame = int(frame_interval * self.sample_rate)
+    ) -> Optional[np.ndarray]:
 
         # Whether space key is being pressed
         space_pressed = False
 
-        def on_press(key: pynput.keyboard.Key) -> None:
+        # Audio data
+        audio_chunks = []
+        audio = None
+
+        def on_key_press(key: pynput.keyboard.Key) -> None:
             """Callback for key presses"""
-            nonlocal space_pressed
-            if key == pynput.keyboard.Key.space:
+            nonlocal space_pressed, audio_chunks
+            if key == pynput.keyboard.Key.space and not space_pressed:
                 space_pressed = True
+                audio_chunks = []
+                print("Recording...")
 
-        def on_release(key: pynput.keyboard.Key) -> None:
+        def on_key_release(key: pynput.keyboard.Key) -> None:
             """Callback for key releases"""
-            nonlocal space_pressed
-            if key == pynput.keyboard.Key.space:
+            nonlocal space_pressed, audio_chunks, audio
+            if key == pynput.keyboard.Key.space and space_pressed:
                 space_pressed = False
+                audio = np.concatenate(audio_chunks, axis=0)
+                audio_chunks = []
+                audio_length = audio.shape[0] / self.sample_rate
+                print(f"Recorded {audio_length:.3f} seconds...")
 
-        # Record audio while space is pressed
-        listener = pynput.keyboard.Listener(on_press=on_press, on_release=on_release)
-        try:
-            listener.start()
+        def input_stream_callback(indata: np.ndarray, *args) -> None:
+            """Callback for audio device stream"""
+            nonlocal audio_chunks
+            if space_pressed:
+                audio_chunks.append(indata.copy())
 
-            # Wait until space is pressed
-            print("Hold down SPACE to record.")
-            while not space_pressed:
-                time.sleep(0.025)
-            print("Recording...")
+        # Context managers
+        key_listener = pynput.keyboard.Listener(
+            on_press=on_key_press,
+            on_release=on_key_release,
+        )
+        audio_input_stream = sounddevice.InputStream(
+            samplerate=self.sample_rate,
+            channels=self.channels,
+            dtype="float32",
+            callback=input_stream_callback,
+        )
 
-            # Capture audio frames
-            frames = []
-            while space_pressed:
-                frame = sounddevice.rec(
-                    samples_per_frame,
-                    samplerate=self.sample_rate,
-                    channels=self.channels,
-                    dtype="float32",
-                )
-                sounddevice.wait()
-                frames.append(frame)
-
-        finally:
-            listener.stop()
-
-        # Construct full audio data by concatenating frames
-        audio = np.concatenate(frames, axis=0)
-        print(f"Recorded {audio.shape[0] / self.sample_rate} seconds...")
+        # Enable audio recording until we recieve line from stdin
+        with audio_input_stream, key_listener:
+            print("Hold down SPACE to record. Press ENTER to finish.")
+            input()
 
         return audio
 
@@ -133,6 +137,7 @@ class Runner:
             return
 
         # Play audio
-        print(f"Playing {self.audio_data.shape[0] / self.sample_rate} seconds...")
+        audio_length = self.audio_data.shape[0] / self.sample_rate
+        print(f"Playing {audio_length:.3f} seconds...")
         sounddevice.play(self.audio_data, self.sample_rate)
         sounddevice.wait()

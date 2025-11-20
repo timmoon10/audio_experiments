@@ -1,10 +1,10 @@
-import audio_experiments.runner
+import audio_experiments
 
 
 def main() -> None:
 
     # Construct user interface
-    runner = audio_experiments.runner.Runner()
+    runner = audio_experiments.Runner()
 
     # Main loop
     runner.run()
